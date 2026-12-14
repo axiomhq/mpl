@@ -67,7 +67,7 @@ fn an_offset_moves_both_ends() {
         if let Ok(offseted) = offseted {
             assert_eq!(i128::from(offseted.start().as_secs()), expected_start);
             assert_eq!(i128::from(offseted.end().as_secs()), expected_end);
-            assert_eq!(offseted.duration(), range.duration());
+            assert_eq!(offseted.span(), range.span());
         }
     }
 }
