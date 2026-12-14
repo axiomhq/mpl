@@ -17,6 +17,12 @@ mod tests;
 #[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Resolution(NonZeroU64);
 
+impl From<NonZeroU64> for Resolution {
+    fn from(value: NonZeroU64) -> Self {
+        Self(value)
+    }
+}
+
 impl TryFrom<Span> for Resolution {
     type Error = ResolutionError;
 
@@ -325,12 +331,18 @@ impl Timestamp {
     /// Returns the difference between two timestamps as a `Resolution`.
     /// Returns None if the timestamps are equal.
     #[must_use]
-    pub fn diff(self, other: Self) -> Option<Resolution> {
+    pub fn diff(self, other: Self) -> Span {
         if self.0 < other.0 {
-            Some(Resolution((other.0 - self.0).try_into().ok()?))
+            Span(other.0 - self.0)
         } else {
-            Some(Resolution((self.0 - other.0).try_into().ok()?))
+            Span(self.0 - other.0)
         }
+    }
+
+    /// Returns the Span since `earlier`.
+    #[must_use]
+    pub fn saturating_span_since(self, earlier: Self) -> Span {
+        Span(self.0.saturating_sub(earlier.0))
     }
 
     /// Aligns the timestamp down to a given resolution.
@@ -352,8 +364,15 @@ impl Timestamp {
         (start.0..end.0).map(Timestamp)
     }
 
-    fn saturating_add(self, rhs: u64) -> Timestamp {
-        Timestamp(self.0.saturating_add(rhs))
+    /// Adds a span to a timestamp (saturating)
+    #[must_use]
+    pub fn saturating_add(self, rhs: Span) -> Timestamp {
+        Timestamp(self.0.saturating_add(rhs.0))
+    }
+    /// Substracts a span to a timestamp (saturating)
+    #[must_use]
+    pub fn saturating_sub(self, rhs: Span) -> Timestamp {
+        Timestamp(self.0.saturating_sub(rhs.0))
     }
 }
 
@@ -455,13 +474,6 @@ impl Sub for Timestamp {
         Span(self.0 - rhs.0)
     }
 }
-impl Timestamp {
-    /// Saturating subtraction of two timestamps.
-    #[must_use]
-    pub fn saturating_sub(self, rhs: Self) -> Span {
-        Span::secs(self.0.saturating_sub(rhs.0))
-    }
-}
 
 impl AddAssign<u32> for Timestamp {
     fn add_assign(&mut self, rhs: u32) {
@@ -471,7 +483,7 @@ impl AddAssign<u32> for Timestamp {
 
 impl AddAssign<Span> for Timestamp {
     fn add_assign(&mut self, rhs: Span) {
-        self.0 = self.0.saturating_add(rhs.0);
+        self.0 = self.0 + rhs.0;
     }
 }
 
@@ -639,7 +651,7 @@ impl Timerange {
     pub fn new_from_span(start: Timestamp, span: Span) -> Timerange {
         Self {
             start,
-            end: start.saturating_add(span.0),
+            end: start.saturating_add(span),
         }
     }
 
@@ -683,7 +695,7 @@ impl Timerange {
 
     /// Are the ranges overlapping?
     #[must_use]
-    pub fn is_overlapping(&self, other: &Timerange) -> bool {
+    pub fn is_overlapping(self, other: Timerange) -> bool {
         // TODO(arne): switch to `std::ops::Range::is_overlapping`,
         // when it's stable
         //
