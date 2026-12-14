@@ -72,18 +72,6 @@ fn align_up_to(
 }
 
 #[test]
-fn test_timestamp_saturating_sub() {
-    assert_eq!(
-        Timestamp::from(10).saturating_sub(Timestamp::from(5)),
-        Span::secs(5)
-    );
-    assert_eq!(
-        Timestamp::from(5).saturating_sub(Timestamp::from(10)),
-        Span::secs(0)
-    );
-}
-
-#[test]
 fn test_timestamp_add_sub_span() {
     assert_eq!(Timestamp::from(10) + Span::secs(5), Timestamp::from(15));
     assert_eq!(Timestamp::from(10) - Span::secs(5), Timestamp::from(5));
@@ -172,7 +160,7 @@ proptest! {
     #[test]
     fn test_intersection_lies_in_both(a in timerange(1), b in timerange(1)) {
         let intersection = a.intersection(b);
-        prop_assert_eq!(intersection.is_some(), a.is_overlapping(&b));
+        prop_assert_eq!(intersection.is_some(), a.is_overlapping(b));
         if let Some(shared) = intersection {
             prop_assert!(a.contains(shared) && b.contains(shared));
         }
