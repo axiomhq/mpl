@@ -578,12 +578,12 @@ mod tests {
     #[test]
     fn string_literals_print_hashed_unless_verbatim() {
         let src = r#"ds:m
-| where host != "c" and path == "say \"hi\" \\ \$x\n" and code in ["200", "4\"4"]
+| where host != "c" and path == "say \"hi\" \\ \$x\n" and code in ["leak_code", "4\"4"]
 | extend env = "prod""#;
         let query = query(src);
 
         let hashed = query.to_string();
-        for literal in [r#""c""#, "say", "200", "prod"] {
+        for literal in [r#""c""#, "say", "leak_code", "prod"] {
             assert!(!hashed.contains(literal), "{literal} leaked: {hashed}");
         }
         assert!(hashed.contains("<PII Safe String: "), "{hashed}");
@@ -592,11 +592,60 @@ mod tests {
         assert_eq!(
             verbatim,
             r#"ds:m
-| where (host != "c" and path == "say \"hi\" \\ \$x\n" and code in ["200", "4\"4"])
+| where (host != "c" and path == "say \"hi\" \\ \$x\n" and code in ["leak_code", "4\"4"])
 | extend env = "prod"
 "#
         );
         assert_eq!(filters(&verbatim), filters(src));
+
+        // Literals nested inside other nodes stay hashed too.
+        for (src, markers) in [
+            (
+                r#"ds:m | where a == "x${ "leak_interp" }y""#,
+                &["leak_interp"][..],
+            ),
+            (
+                "param $p: Option<string>;\nds:m | ifdef($p) { where b == $p and c == \"leak_if\" }",
+                &["leak_if"],
+            ),
+            (
+                "param $p: Option<string>;\nds:m | ifdef($p) { where b == $p and c == \"leak_then\" } else { where b == \"leak_else\" }",
+                &["leak_then", "leak_else"],
+            ),
+            (
+                r#"( ds:m | where c == "leak_left", ds:n | where c == "leak_right" ) | compute z using + | extend e = "leak_ext1", g = "leak_ext2""#,
+                &["leak_left", "leak_right", "leak_ext1", "leak_ext2"],
+            ),
+            (
+                r#"ds:m | where (a == "leak_or1" or a == "leak_or2") and not b contains "leak_not" and c in ["x", "leak_arr2"] and d > "leak_gt" and d >= "leak_ge" and d < "leak_lt" and d <= "leak_le" | extend e = "x", g = "leak_ext3""#,
+                &[
+                    "leak_or1",
+                    "leak_or2",
+                    "leak_not",
+                    "leak_arr2",
+                    "leak_gt",
+                    "leak_ge",
+                    "leak_lt",
+                    "leak_le",
+                    "leak_ext3",
+                ],
+            ),
+        ] {
+            let nested = compile(src, HashMap::new()).expect("query compiles").0;
+            let hashed = nested.to_string();
+            let verbatim = Verbatim(&nested).to_string();
+            for marker in markers {
+                assert!(!hashed.contains(marker), "{marker} leaked: {hashed}");
+                assert!(verbatim.contains(marker), "{marker} missing: {verbatim}");
+            }
+        }
+
+        // Array params inline as one constant array.
+        let array = Expr::Const(TagValue::Array(vec![
+            TagValue::try_from("leak_param").expect("short string"),
+        ]));
+        assert!(!array.to_string().contains("leak_param"), "{array}");
+        assert_eq!(Verbatim(&array).to_string(), r#"["leak_param"]"#);
     }
 
     #[test]
