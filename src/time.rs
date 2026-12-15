@@ -336,7 +336,6 @@ impl Timestamp {
     }
 
     /// Returns the difference between two timestamps as a `Resolution`.
-    /// Returns None if the timestamps are equal.
     #[must_use]
     pub fn diff(self, other: Self) -> Span {
         if self.0 < other.0 {
