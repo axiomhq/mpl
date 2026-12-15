@@ -671,6 +671,7 @@ pub enum TimerangeError {
 ///
 /// We cannot use `std::ops::Range` because the chunking logic is experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Timerange {
     /// The lower bound of the range (inclusive).
     start: Timestamp,
