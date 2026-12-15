@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod fmt;
+pub use fmt::Verbatim;
 #[cfg(test)]
 mod tests;
 

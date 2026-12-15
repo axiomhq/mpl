@@ -57,6 +57,17 @@ describe("parse + interpret end-to-end", () => {
       expect(ok(result[1]).length).toBeGreaterThan(0);
     });
 
+    it("step text shows regex and string literals as written", () => {
+      const query = [
+        "test:http_requests_total",
+        "| where code == #/2../",
+        "| where code != #/a\\/b/",
+        '| where method != "c"',
+        '| where path != "say \\"hi\\" \\\\ \\$x"',
+      ];
+      expect(run(query.join("\n")).map((step) => step.text)).toEqual(query);
+    });
+
     it("filters by numeric comparison", () => {
       const result = run("test:http_requests_total\n| where code >= 500");
       const filtered = ok(result[1]);
