@@ -25,7 +25,7 @@ pub enum SyntaxError {
         /// The kind of the token found after the end of query.
         kind: TokenType,
         /// The range of the token found after the end of query.
-        #[label("unexpedted {kind:?} after end of query")]
+        #[label("unexpected {kind:?} after end of query")]
         range: SourceSpan,
     },
     /// Generic syntax error.

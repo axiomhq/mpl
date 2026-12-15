@@ -20,12 +20,20 @@ fn render(source: &str, err: &dyn miette::Diagnostic) -> String {
             .join("\n");
     }
 
-    let mut message = err.to_string();
+    let header = err.to_string();
+    let mut message = header.clone();
 
     if let Some(labels) = err.labels() {
         for label in labels {
             let span = label.inner();
             let annotation = label.label().unwrap_or("error");
+            // A label that only repeats the header, such as `expected constant`
+            // under `generic syntax error: expected constant`, adds no note.
+            let repeats_header = label.label().is_some_and(|label| {
+                header
+                    .strip_suffix(label)
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with(": "))
+            });
             let (line, column, text, line_start) = line_context(source, span.offset());
             let caret_start = span.offset().saturating_sub(line_start);
             let caret_len = span.len().max(1);
@@ -38,10 +46,16 @@ fn render(source: &str, err: &dyn miette::Diagnostic) -> String {
 
             let _ = write!(
                 message,
-                "\n --> {line}:{column}\n{gutter} |\n{line} | {text}\n{gutter} | {}{marker}\n{gutter} |\n{gutter} = {}",
+                "\n --> {line}:{column}\n{gutter} |\n{line} | {text}\n{gutter} | {}{marker}",
                 " ".repeat(caret_start),
-                expected_annotation(annotation)
             );
+            if !repeats_header {
+                let _ = write!(
+                    message,
+                    "\n{gutter} |\n{gutter} = {}",
+                    expected_annotation(annotation)
+                );
+            }
         }
     }
 
@@ -103,6 +117,28 @@ mod tests {
         assert!(message.contains("--> 2:"), "{message}");
         assert!(message.contains("| map +"), "{message}");
         assert!(message.contains("^---"), "{message}");
-        assert!(message.contains("= expected"), "{message}");
+        assert_eq!(message.matches("expected constant").count(), 1, "{message}");
+        assert!(
+            message.contains("= missing token of kind CONST"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn labels_that_repeat_the_message_are_not_repeated() {
+        let source = "test:metric x";
+        let err =
+            mpl_lang::compile(source, HashMap::new()).expect_err("query should fail to compile");
+        let message = message(source, &err);
+
+        assert!(message.contains("--> 1:13"), "{message}");
+        assert_eq!(
+            message
+                .matches("unexpected Ident after end of query")
+                .count(),
+            1,
+            "{message}"
+        );
+        assert!(!message.contains(" = "), "{message}");
     }
 }
