@@ -578,3 +578,32 @@ fn tag_expr_display() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn map_diff_round_trips_through_the_printer() -> Result<(), Box<dyn std::error::Error>> {
+    let src = "dataset:metric | map diff | align to 1m using sum";
+    let (query, _warnings) = super::compile(src, HashMap::new())?;
+    let printed = query.to_string();
+    let (reparsed, _warnings) = super::compile(&printed, HashMap::new())?;
+    assert_eq!(
+        serde_json::to_value(&query)?,
+        serde_json::to_value(&reparsed)?
+    );
+    Ok(())
+}
+
+#[test]
+fn map_diff_is_documented_as_a_map_function() -> Result<(), Box<dyn std::error::Error>> {
+    let docs = crate::STDLIB.documentation(0)?;
+    let map_functions = docs
+        .split("## Map Functions")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .ok_or("the stdlib documentation has no map functions section")?;
+    let diff = map_functions
+        .split("\n\n")
+        .find(|entry| entry.trim_start().starts_with("**diff**:"))
+        .ok_or("`diff` is not listed under map functions")?;
+    assert!(diff.contains("negative"), "{diff}");
+    Ok(())
+}
