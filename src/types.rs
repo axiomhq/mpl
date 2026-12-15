@@ -359,6 +359,8 @@ pub enum MapType {
     InterpolateLinear,
     /// Timestamp
     Timestamp,
+    /// Difference between points
+    Diff,
 }
 
 impl FunctionTrait for MapType {
@@ -419,6 +421,9 @@ impl FunctionTrait for MapType {
                 "Performs linear interpolation between two datapoints filling unset values with the interpolated value"
             }
             MapType::Timestamp => "Replaces the value with its timestamp of recording",
+            MapType::Diff => {
+                "Calculates the difference between the datapoint and the previous datapoint, keeping decreases negative"
+            }
         }
     }
     fn args(&self) -> Vec<Arg> {
@@ -447,7 +452,8 @@ impl FunctionTrait for MapType {
             | MapType::FillPrev
             | MapType::Increase
             | MapType::InterpolateLinear
-            | MapType::Timestamp => {
+            | MapType::Timestamp
+            | MapType::Diff => {
                 vec![]
             }
         }
@@ -482,6 +488,7 @@ impl std::fmt::Display for MapType {
             MapType::IsLe => write!(f, "Is::le"),
             MapType::InterpolateLinear => write!(f, "linear"),
             MapType::Timestamp => write!(f, "timestamp"),
+            MapType::Diff => write!(f, "diff"),
         }
     }
 }

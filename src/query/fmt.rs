@@ -516,7 +516,8 @@ impl Display for Mapping {
                         | MapType::IsNe
                         | MapType::IsGe
                         | MapType::IsLe
-                        | MapType::Timestamp,
+                        | MapType::Timestamp
+                        | MapType::Diff,
                     ),
                 arg,
             } => {

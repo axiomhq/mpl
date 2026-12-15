@@ -10,6 +10,7 @@ pub static STDLIB: LazyLock<Module> = LazyLock::new(|| {
     let mut mapping_functions = HashMap::new();
     mapping_functions.insert(FunctionId::new("rate"), MapType::Rate.into());
     mapping_functions.insert(FunctionId::new("increase"), MapType::Increase.into());
+    mapping_functions.insert(FunctionId::new("diff"), MapType::Diff.into());
     mapping_functions.insert(FunctionId::new("max"), MapType::Max.into());
     mapping_functions.insert(FunctionId::new("min"), MapType::Min.into());
     mapping_functions.insert(FunctionId::new("abs"), MapType::Abs.into());

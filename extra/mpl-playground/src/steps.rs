@@ -941,6 +941,19 @@ fn apply_map(series: &[Series], mapping: &Mapping) -> Result<Vec<Series>> {
                     }
                     v
                 }
+                MapType::Diff => {
+                    // A gap does not reset the previous reading.
+                    let mut prev: Option<f64> = None;
+                    s.values
+                        .iter()
+                        .map(|&x| {
+                            if x.is_nan() {
+                                return f64::NAN;
+                            }
+                            prev.replace(x).map_or(f64::NAN, |p| x - p)
+                        })
+                        .collect()
+                }
                 MapType::Abs => s.values.iter().map(|x| x.abs()).collect(),
                 MapType::FillConst => {
                     let a = require_arg(arg, "FillConst")?;

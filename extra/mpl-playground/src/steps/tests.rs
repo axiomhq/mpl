@@ -985,6 +985,29 @@ fn map_increase() {
 }
 
 #[test]
+fn map_diff() {
+    let datasets = ds(
+        "ds",
+        "m",
+        vec![s(
+            &[],
+            vec![0.0, 60.0, 120.0, 180.0],
+            vec![10.0, 4.0, f64::NAN, 7.0],
+        )],
+    );
+    let steps = vec![
+        step(source_node("ds", "m")),
+        step(map_agg(MapType::Diff, None)),
+    ];
+    let result = interpret(&steps, &datasets);
+    let v = &result[1].as_ref().unwrap()[0].values;
+    assert!(v[0].is_nan(), "the first point has no predecessor");
+    assert_eq!(v[1], -6.0, "a decrease stays negative");
+    assert!(v[2].is_nan(), "unset points stay unset");
+    assert_eq!(v[3], 3.0, "diffs against the last set point");
+}
+
+#[test]
 fn sample_filters_series() {
     let datasets = ds(
         "ds",
