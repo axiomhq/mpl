@@ -21,7 +21,7 @@ use mpl_lang::{
     query::{
         Aggregate, Align, As, BucketBy, Cmp, Expr, Filter, FilterOrIfDef, GroupBy, Mapping,
         ParamDeclaration, ParamType, RelativeTime, Source, StringFragment, TagExtend, TagType,
-        TerminalParamType, TimeUnit,
+        TerminalParamType, TimeUnit, Verbatim,
     },
     tags::TagValue,
     time::{Timerange, Timestamp},
@@ -36,7 +36,7 @@ pub type Datasets = Vec<DatasetEntry>;
 pub struct PipeStep {
     /// Byte range in the source text.
     pub span: SourceSpan,
-    /// Canonical display text for this step.
+    /// Canonical display text for this step, with string literals as written.
     pub canonical: String,
     /// What is evaluated at this step.
     pub node: StepNode,
@@ -79,11 +79,13 @@ pub enum StepNode {
     },
 }
 
+/// Step text shows users their own query, so string literals print as written
+/// rather than hashed.
 impl Display for StepNode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StepNode::Source(s) => write!(f, "{s}"),
-            StepNode::Filter(fl) => write!(f, "| where {fl}"),
+            StepNode::Filter(fl) => write!(f, "| where {}", Verbatim(fl)),
             StepNode::Ifdef {
                 param,
                 filter,
@@ -92,11 +94,18 @@ impl Display for StepNode {
                 if let Some(else_filter) = else_filter {
                     write!(
                         f,
-                        "| ifdef(${}) {{ where {filter} }} else {{ where {else_filter} }}",
-                        param.name
+                        "| ifdef(${}) {{ where {} }} else {{ where {} }}",
+                        param.name,
+                        Verbatim(filter),
+                        Verbatim(else_filter)
                     )
                 } else {
-                    write!(f, "| ifdef(${}) {{ where {filter} }}", param.name)
+                    write!(
+                        f,
+                        "| ifdef(${}) {{ where {} }}",
+                        param.name,
+                        Verbatim(filter)
+                    )
                 }
             }
             StepNode::Aggregate(a) => write!(f, "{a}"),
@@ -106,10 +115,10 @@ impl Display for StepNode {
                 let mut first = true;
                 for e in extends {
                     if first {
-                        write!(f, "| extend {e}")?;
+                        write!(f, "| extend {}", Verbatim(e))?;
                         first = false;
                     } else {
-                        write!(f, ", {e}")?;
+                        write!(f, ", {}", Verbatim(e))?;
                     }
                 }
                 Ok(())

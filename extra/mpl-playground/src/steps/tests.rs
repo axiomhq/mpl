@@ -1944,16 +1944,10 @@ fn ifdef_else_step_canonical_text_includes_else_branch() {
         filter,
         else_filter: Some(else_filter),
     };
-    let text = node.to_string();
-    assert!(
-        text.starts_with("| ifdef($container) { where "),
-        "unexpected prefix: {text}"
+    assert_eq!(
+        node.to_string(),
+        r#"| ifdef($container) { where host == "a" } else { where host == "b" }"#
     );
-    assert!(
-        text.contains("} else { where "),
-        "canonical text should include the else branch: {text}"
-    );
-    assert!(text.ends_with(" }"), "unexpected suffix: {text}");
 }
 
 #[test]
@@ -1975,12 +1969,26 @@ fn ifdef_step_canonical_text() {
         filter,
         else_filter: None,
     };
-    let text = node.to_string();
-    assert!(
-        text.starts_with("| ifdef($container) { where "),
-        "unexpected prefix: {text}"
+    assert_eq!(
+        node.to_string(),
+        r#"| ifdef($container) { where host == "a" }"#
     );
-    assert!(text.ends_with(" }"), "unexpected suffix: {text}");
+}
+
+/// Step text shows the user's own regex and string literals, escapes included.
+#[test]
+fn step_text_shows_literals_as_written() {
+    let src = r#"ds:m
+| where code == #/2../
+| where code != #/a\/b/
+| where path != "say \"hi\" \\ \$x"
+| extend env = "prod""#;
+    let (query, _) = compile(src, HashMap::new()).expect("query compiles");
+    let text: Vec<String> = query_steps(query)
+        .into_iter()
+        .map(|s| s.canonical)
+        .collect();
+    assert_eq!(text, src.lines().collect::<Vec<_>>());
 }
 
 // ── regression: prom::rate + group fails on real-cadence data ─────
