@@ -96,6 +96,15 @@ fn test_span_as_idx() {
 }
 
 #[test]
+fn test_span_compares_with_fractional_duration() {
+    let duration = Duration::from_millis(1500);
+    assert_ne!(Span::secs(1), duration);
+    assert!(Span::secs(1) < duration);
+    assert!(Span::secs(2) > duration);
+    assert_eq!(Span::secs(1), Duration::from_secs(1));
+}
+
+#[test]
 fn test_resolution_from_span() {
     assert_eq!(
         Resolution::try_from(Span::secs(10)).ok(),
@@ -128,16 +137,21 @@ fn test_timerange_touching_ranges_do_not_intersect() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn test_timerange_div_span() -> Result<(), Box<dyn std::error::Error>> {
-    let range = Timerange::new(Timestamp(0), Timestamp(100))?;
-    assert_eq!(range / Span::secs(10), Resolution::secs(10)?);
-    // a span longer than the range gives the smallest resolution
-    assert_eq!(range / Span::secs(200), Resolution::default());
+fn test_timerange_empty_range_does_not_overlap() -> Result<(), Box<dyn std::error::Error>> {
+    let empty = Timerange::new(Timestamp(5), Timestamp(5))?;
+    let range = Timerange::new(Timestamp(0), Timestamp(10))?;
+    assert!(!empty.is_overlapping(range));
+    assert!(!range.is_overlapping(empty));
     Ok(())
 }
 
 fn timerange(min_span: u64) -> impl Strategy<Value = Timerange> {
     (0..u64::MAX / 2, min_span..u64::MAX / 2)
+        .prop_map(|(start, span)| Timerange::new_from_span(Timestamp(start), Span::secs(span)))
+}
+
+fn small_timerange() -> impl Strategy<Value = Timerange> {
+    (0..20_u64, 0..10_u64)
         .prop_map(|(start, span)| Timerange::new_from_span(Timestamp(start), Span::secs(span)))
 }
 
@@ -156,14 +170,32 @@ proptest! {
         prop_assert!(union.contains(a) && union.contains(b));
     }
 
-    // non-empty ranges share a part exactly when they overlap, and it lies in both
+    // the part two ranges share lies in both
     #[test]
-    fn test_intersection_lies_in_both(a in timerange(1), b in timerange(1)) {
-        let intersection = a.intersection(b);
-        prop_assert_eq!(intersection.is_some(), a.is_overlapping(b));
-        if let Some(shared) = intersection {
+    fn test_intersection_lies_in_both(a in timerange(0), b in timerange(0)) {
+        if let Some(shared) = a.intersection(b) {
             prop_assert!(a.contains(shared) && b.contains(shared));
         }
+    }
+
+    // ranges overlap exactly when a timestamp lies in both
+    #[test]
+    fn test_overlapping_ranges_share_a_timestamp(a in small_timerange(), b in small_timerange()) {
+        let shares_timestamp = Timestamp::range(a.start(), a.end())
+            .any(|t| b.start() <= t && t < b.end());
+        prop_assert_eq!(a.is_overlapping(b), shares_timestamp);
+    }
+
+    // a span orders against a duration by their lengths in nanoseconds
+    #[test]
+    fn test_span_orders_like_nanoseconds(span in 0..5_u64, secs in 0..5_u64, nanos in 0..3_u32) {
+        let duration = Duration::new(secs, nanos);
+        let span_nanos = u128::from(span) * 1_000_000_000;
+        prop_assert_eq!(
+            Span::secs(span).partial_cmp(&duration),
+            span_nanos.partial_cmp(&duration.as_nanos())
+        );
+        prop_assert_eq!(Span::secs(span) == duration, span_nanos == duration.as_nanos());
     }
 
     // the last timestamp lies in the range, one second before its end

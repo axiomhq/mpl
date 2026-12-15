@@ -3,6 +3,7 @@ use std::{
     cmp,
     num::{NonZeroU32, NonZeroU64, TryFromIntError},
     ops::{self, Add, AddAssign, Div, Mul, Rem, Sub},
+    time::Duration,
 };
 
 use chrono::{DateTime, Utc};
@@ -19,7 +20,7 @@ pub struct Resolution(NonZeroU64);
 
 impl From<NonZeroU64> for Resolution {
     fn from(value: NonZeroU64) -> Self {
-        Self(value)
+        Self::new(value)
     }
 }
 
@@ -36,6 +37,12 @@ impl TryFrom<Span> for Resolution {
 impl Resolution {
     /// The largest value that can be represented
     pub const MAX: Self = Resolution(NonZeroU64::MAX);
+
+    /// Creates a new timstamp from a non zero usize
+    #[must_use]
+    pub const fn new(secs: NonZeroU64) -> Self {
+        Self(secs)
+    }
     /// Translates the resolution to a `Timestamp`.
     #[must_use]
     pub fn as_timestamp(self) -> Timestamp {
@@ -504,13 +511,15 @@ impl Sub<Span> for Timestamp {
 }
 
 /// A timespan in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Span(u64);
 impl Span {
     /// New timespan
     #[must_use]
-    pub fn secs(seconds: u64) -> Self {
+    pub const fn secs(seconds: u64) -> Self {
         Self(seconds)
     }
 
@@ -529,6 +538,39 @@ impl Span {
     pub fn is_multiple_of(self, rhs: Resolution) -> bool {
         (self % rhs) == Self(0)
     }
+
+    /// `div_ceil` by resolution
+    #[must_use]
+    pub fn div_ceil(self, rhs: Resolution) -> u64 {
+        self.0.div_ceil(rhs.0.get())
+    }
+    /// Analogus to `Duration::mul_f32`
+    ///
+    /// # Panics
+    /// will panic if result is negative, overflows Span or not finite
+    #[must_use]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss
+    )]
+    pub fn mul_f32(self, f: f32) -> Self {
+        // Yes we panic all over the place this is because `Duration` does and
+        // this is a port w/o changing behaviour
+        assert!(f.is_finite(), "No non-finite multipliers for spans");
+        let r = self.0 as f64 * f64::from(f);
+        assert!(r >= 0.0, "No negative multipliers for spans");
+        assert!(r < u64::MAX as f64, "Span overflow");
+        Span(r.trunc() as u64)
+    }
+}
+
+impl ops::Mul<Resolution> for Span {
+    type Output = Span;
+
+    fn mul(self, rhs: Resolution) -> Self::Output {
+        Span(self.0.mul(rhs.0.get()))
+    }
 }
 
 impl ops::Div<Resolution> for Span {
@@ -536,6 +578,31 @@ impl ops::Div<Resolution> for Span {
 
     fn div(self, rhs: Resolution) -> Self::Output {
         self.0.div(rhs.0)
+    }
+}
+impl ops::Div<u64> for Span {
+    type Output = Span;
+
+    fn div(self, rhs: u64) -> Self::Output {
+        Span(self.0.div(rhs))
+    }
+}
+
+impl PartialEq<Duration> for Span {
+    fn eq(&self, other: &Duration) -> bool {
+        Duration::from_secs(self.0).eq(other)
+    }
+}
+
+impl PartialOrd<Duration> for Span {
+    fn partial_cmp(&self, other: &Duration) -> Option<cmp::Ordering> {
+        Duration::from_secs(self.0).partial_cmp(other)
+    }
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}s", self.0)
     }
 }
 
@@ -625,16 +692,6 @@ impl ops::Div<u128> for Timerange {
     }
 }
 
-/// divides a time range giving a resolution as a result
-/// the minimum resolution is 1 second
-impl ops::Div<Span> for Timerange {
-    type Output = Resolution;
-
-    fn div(self, rhs: Span) -> Self::Output {
-        Resolution::secs((self.end.0 - self.start.0) / rhs.0).unwrap_or_default()
-    }
-}
-
 impl Timerange {
     /// Create a new `Timerange`.
     pub fn new(start: Timestamp, end: Timestamp) -> Result<Timerange, TimerangeError> {
@@ -696,24 +753,7 @@ impl Timerange {
     /// Are the ranges overlapping?
     #[must_use]
     pub fn is_overlapping(self, other: Timerange) -> bool {
-        // TODO(arne): switch to `std::ops::Range::is_overlapping`,
-        // when it's stable
-        //
-        // the general idea is that there are two conditions where
-        // ranges _don't_ overlap:
-        //
-        // condition a: [ other ] [ self ]
-        // true if self.start > other.end
-        //
-        // condition b: [ self ] [ other]
-        // true if other.start > self.end
-        //
-        // this means it overlaps if:
-        // !(self.start > other.end) && !(other.start > self.end)
-        //
-        // if we inverse this boolean logic, we get the same logic
-        // that `std::ops::Range::is_overlapping` does:
-        (self.start < other.end) && (other.start < self.end)
+        self.intersection(other).is_some()
     }
 
     /// Unions two time ranges so start is min(start) and end is max(end)
