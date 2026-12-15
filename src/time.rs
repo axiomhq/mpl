@@ -8,6 +8,9 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
+#[cfg(test)]
+mod tests;
+
 /// Resolution
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
@@ -15,9 +18,31 @@ use chrono::{DateTime, Utc};
 #[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Resolution(NonZeroU64);
 
+impl From<NonZeroU64> for Resolution {
+    fn from(value: NonZeroU64) -> Self {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<Span> for Resolution {
+    type Error = ResolutionError;
+
+    fn try_from(value: Span) -> Result<Self, Self::Error> {
+        NonZeroU64::new(value.0)
+            .map(Resolution)
+            .ok_or(ResolutionError::ZeroResolution)
+    }
+}
+
 impl Resolution {
     /// The largest value that can be represented
     pub const MAX: Self = Resolution(NonZeroU64::MAX);
+
+    /// Creates a new timstamp from a non zero usize
+    #[must_use]
+    pub const fn new(secs: NonZeroU64) -> Self {
+        Self(secs)
+    }
     /// Translates the resolution to a `Timestamp`.
     #[must_use]
     pub fn as_timestamp(self) -> Timestamp {
@@ -311,14 +336,19 @@ impl Timestamp {
     }
 
     /// Returns the difference between two timestamps as a `Resolution`.
-    /// Returns None if the timestamps are equal.
     #[must_use]
-    pub fn diff(self, other: Self) -> Option<Resolution> {
+    pub fn diff(self, other: Self) -> Span {
         if self.0 < other.0 {
-            Some(Resolution((other.0 - self.0).try_into().ok()?))
+            Span(other.0 - self.0)
         } else {
-            Some(Resolution((self.0 - other.0).try_into().ok()?))
+            Span(self.0 - other.0)
         }
+    }
+
+    /// Returns the Span since `earlier`.
+    #[must_use]
+    pub fn saturating_span_since(self, earlier: Self) -> Span {
+        Span(self.0.saturating_sub(earlier.0))
     }
 
     /// Aligns the timestamp down to a given resolution.
@@ -338,6 +368,17 @@ impl Timestamp {
         // TODO(arne): Once iter::step is stabilized, implement that and delete
         //             this function.
         (start.0..end.0).map(Timestamp)
+    }
+
+    /// Adds a span to a timestamp (saturating)
+    #[must_use]
+    pub fn saturating_add(self, rhs: Span) -> Timestamp {
+        Timestamp(self.0.saturating_add(rhs.0))
+    }
+    /// Substracts a span to a timestamp (saturating)
+    #[must_use]
+    pub fn saturating_sub(self, rhs: Span) -> Timestamp {
+        Timestamp(self.0.saturating_sub(rhs.0))
     }
 }
 
@@ -433,31 +474,10 @@ impl Mul<u32> for Timestamp {
 }
 
 impl Sub for Timestamp {
-    type Output = Self;
+    type Output = Span;
 
     fn sub(self, rhs: Self) -> Self::Output {
-        Timestamp(self.0 - rhs.0)
-    }
-}
-impl Timestamp {
-    /// Saturating subtraction of two timestamps.
-    #[must_use]
-    pub fn saturating_sub(self, rhs: Self) -> Self {
-        Timestamp(self.0.saturating_sub(rhs.0))
-    }
-}
-
-impl Div for Timestamp {
-    type Output = Self;
-
-    fn div(self, rhs: Self) -> Self::Output {
-        Timestamp(self.0 / rhs.0)
-    }
-}
-
-impl AddAssign for Timestamp {
-    fn add_assign(&mut self, rhs: Self) {
-        self.0 += rhs.0;
+        Span(self.0 - rhs.0)
     }
 }
 
@@ -467,9 +487,141 @@ impl AddAssign<u32> for Timestamp {
     }
 }
 
-impl From<Duration> for Timestamp {
-    fn from(d: Duration) -> Self {
-        Self(d.as_secs())
+impl AddAssign<Span> for Timestamp {
+    fn add_assign(&mut self, rhs: Span) {
+        self.0 = self.0 + rhs.0;
+    }
+}
+
+impl Add<Span> for Timestamp {
+    type Output = Timestamp;
+
+    fn add(self, rhs: Span) -> Self::Output {
+        Timestamp(self.0 + rhs.0)
+    }
+}
+
+impl Sub<Span> for Timestamp {
+    type Output = Timestamp;
+
+    fn sub(self, rhs: Span) -> Self::Output {
+        Timestamp(self.0 - rhs.0)
+    }
+}
+
+/// A timespan in seconds.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
+pub struct Span(u64);
+impl Span {
+    /// New timespan
+    #[must_use]
+    pub const fn secs(seconds: u64) -> Self {
+        Self(seconds)
+    }
+
+    /// Returns seconds as u64
+    #[must_use]
+    pub fn as_secs(self) -> u64 {
+        self.0
+    }
+
+    /// Tries to convert the seconds into a u32 index
+    pub fn as_idx(self) -> Result<u32, IndexError> {
+        u32::try_from(self.0).map_err(IndexError::IdxTooLarge)
+    }
+    /// Checks if the span is a clean multiple of the resolution
+    #[must_use]
+    pub fn is_multiple_of(self, rhs: Resolution) -> bool {
+        (self % rhs) == Self(0)
+    }
+
+    /// `div_ceil` by resolution
+    #[must_use]
+    pub fn div_ceil(self, rhs: Resolution) -> u64 {
+        self.0.div_ceil(rhs.0.get())
+    }
+    /// Analogus to `Duration::mul_f32`
+    ///
+    /// # Panics
+    /// will panic if result is negative, overflows Span or not finite
+    #[must_use]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss
+    )]
+    pub fn mul_f32(self, f: f32) -> Self {
+        // Yes we panic all over the place this is because `Duration` does and
+        // this is a port w/o changing behaviour
+        assert!(f.is_finite(), "No non-finite multipliers for spans");
+        let r = self.0 as f64 * f64::from(f);
+        assert!(r >= 0.0, "No negative multipliers for spans");
+        assert!(r < u64::MAX as f64, "Span overflow");
+        Span(r.trunc() as u64)
+    }
+}
+
+impl ops::Mul<Resolution> for Span {
+    type Output = Span;
+
+    fn mul(self, rhs: Resolution) -> Self::Output {
+        Span(self.0.mul(rhs.0.get()))
+    }
+}
+
+impl ops::Div<Resolution> for Span {
+    type Output = u64;
+
+    fn div(self, rhs: Resolution) -> Self::Output {
+        self.0.div(rhs.0)
+    }
+}
+impl ops::Div<u64> for Span {
+    type Output = Span;
+
+    fn div(self, rhs: u64) -> Self::Output {
+        Span(self.0.div(rhs))
+    }
+}
+
+impl PartialEq<Duration> for Span {
+    fn eq(&self, other: &Duration) -> bool {
+        Duration::from_secs(self.0).eq(other)
+    }
+}
+
+impl PartialOrd<Duration> for Span {
+    fn partial_cmp(&self, other: &Duration) -> Option<cmp::Ordering> {
+        Duration::from_secs(self.0).partial_cmp(other)
+    }
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}s", self.0)
+    }
+}
+
+impl ops::Rem<Resolution> for Span {
+    type Output = Span;
+
+    fn rem(self, rhs: Resolution) -> Self::Output {
+        Span::secs(self.0.rem(rhs.0))
+    }
+}
+
+impl PartialEq<Resolution> for Span {
+    fn eq(&self, other: &Resolution) -> bool {
+        self.0.eq(&other.0.get())
+    }
+}
+
+impl PartialOrd<Resolution> for Span {
+    fn partial_cmp(&self, other: &Resolution) -> Option<cmp::Ordering> {
+        self.0.partial_cmp(&other.0.get())
     }
 }
 
@@ -518,6 +670,7 @@ pub enum TimerangeError {
 ///
 /// We cannot use `std::ops::Range` because the chunking logic is experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Timerange {
     /// The lower bound of the range (inclusive).
     start: Timestamp,
@@ -549,6 +702,16 @@ impl Timerange {
         Ok(Self { start, end })
     }
 
+    /// Create a new `Timerange` with a timestamp and a size that ensures a timerange
+    /// can be created w/o an error
+    #[must_use]
+    pub fn new_from_span(start: Timestamp, span: Span) -> Timerange {
+        Self {
+            start,
+            end: start.saturating_add(span),
+        }
+    }
+
     /// Return the start value.
     #[must_use]
     pub fn start(&self) -> Timestamp {
@@ -563,8 +726,8 @@ impl Timerange {
 
     /// Return the duration of the range.
     #[must_use]
-    pub fn duration(&self) -> u64 {
-        self.end.0 - self.start.0
+    pub fn span(&self) -> Span {
+        self.end - self.start
     }
 
     /// Move the time window by the offset. `10..20` with `-3` becomes `7..17`.
@@ -589,25 +752,44 @@ impl Timerange {
 
     /// Are the ranges overlapping?
     #[must_use]
-    pub fn is_overlapping(&self, other: &Timerange) -> bool {
-        // TODO(arne): switch to `std::ops::Range::is_overlapping`,
-        // when it's stable
-        //
-        // the general idea is that there are two conditions where
-        // ranges _don't_ overlap:
-        //
-        // condition a: [ other ] [ self ]
-        // true if self.start > other.end
-        //
-        // condition b: [ self ] [ other]
-        // true if other.start > self.end
-        //
-        // this means it overlaps if:
-        // !(self.start > other.end) && !(other.start > self.end)
-        //
-        // if we inverse this boolean logic, we get the same logic
-        // that `std::ops::Range::is_overlapping` does:
-        (self.start < other.end) && (other.start < self.end)
+    pub fn is_overlapping(self, other: Timerange) -> bool {
+        self.intersection(other).is_some()
+    }
+
+    /// Unions two time ranges so start is min(start) and end is max(end)
+    #[must_use]
+    pub fn union(self, other: Timerange) -> Timerange {
+        Timerange {
+            start: self.start().min(other.start()),
+            end: self.end().max(other.end()),
+        }
+    }
+
+    /// The intersection between two timeranges
+    #[must_use]
+    pub fn intersection(self, other: Timerange) -> Option<Timerange> {
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        if start < end {
+            Some(Timerange { start, end })
+        } else {
+            None
+        }
+    }
+
+    /// If the timerange fully contains another
+    #[must_use]
+    pub fn contains(self, other: Timerange) -> bool {
+        other.start >= self.start && other.end <= self.end
+    }
+    /// The last timestamp in this range
+    #[must_use]
+    pub fn last_timestamp(self) -> Option<Timestamp> {
+        if self.start == self.end {
+            None
+        } else {
+            Some(Timestamp(self.end().0.saturating_sub(1)))
+        }
     }
 }
 
@@ -633,95 +815,5 @@ impl Iterator for TimerangeIterator {
         self.rolling_start = Timestamp(self.rolling_start.0 + self.step.as_u64());
 
         Timerange::new(start, end).ok()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use test_case::test_case;
-
-    #[test]
-    fn test_timestamp_add() {
-        let t1 = Timestamp::from(10);
-        let t2 = Timestamp::from(5);
-        let result = t1 + t2;
-        assert_eq!(result, Timestamp::from(15));
-    }
-
-    #[test]
-    fn test_timestamp_sub() {
-        let t1 = Timestamp::from(10);
-        let t2 = Timestamp::from(5);
-        let result = t1 - t2;
-        assert_eq!(result, Timestamp::from(5));
-    }
-
-    #[test]
-    fn test_timestamp_mul() {
-        let t = Timestamp::from(10);
-        let result = t * Resolution::secs(2).expect("2 is zero");
-        assert_eq!(result, Timestamp::from(20));
-    }
-
-    #[test]
-    fn test_timestamp_div() {
-        let t1 = Timestamp::from(10);
-        let t2 = Timestamp::from(5);
-        let result = t1 / t2;
-        assert_eq!(result, Timestamp::from(2));
-    }
-
-    #[test]
-    fn test_timestamp_add_assign() {
-        let mut t = Timestamp::from(10);
-        t += Timestamp::from(5);
-        assert_eq!(t, Timestamp::from(15));
-    }
-
-    #[test]
-    fn test_timestamp_add_assign_u32() {
-        let mut t = Timestamp::from(10);
-        t += 5;
-        assert_eq!(t, Timestamp::from(15));
-    }
-
-    #[test]
-    fn test_timestamp_from_duration() {
-        let duration = Duration::from_secs(10);
-        let timestamp = Timestamp::from(duration);
-        assert_eq!(timestamp, Timestamp::from(10));
-    }
-
-    #[test]
-    fn test_align_down() {
-        let t = Timestamp::from(10);
-        let result = t.align_down(Resolution::secs(3).expect("3 is zero"));
-        assert_eq!(result, Timestamp::from(9));
-    }
-
-    #[test]
-    fn test_align_up() {
-        let t = Timestamp::from(10);
-        let result = t.align_up(Resolution::secs(3).expect("3 is zero"));
-        assert_eq!(result, Timestamp::from(12));
-    }
-
-    #[test_case("already aligned", 6, 3, 6)]
-    #[test_case("other > self", 3, 5, 5)]
-    #[test_case("align up", 11, 4, 12)]
-    #[test_case("million", 1_230_978, 10, 1_230_980)]
-    fn align_up_to(
-        name: &str,
-        res: u64,
-        align_up_to: u64,
-        expected: u64,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let expected = Resolution::secs(expected)?;
-        let res = Resolution::secs(res)?;
-        let align_up_to = Resolution::secs(align_up_to)?;
-
-        assert_eq!(expected, res.align_up_to(align_up_to), "{name}");
-        Ok(())
     }
 }
