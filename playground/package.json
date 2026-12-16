@@ -34,7 +34,7 @@
     "@replit/codemirror-vim": "^6.3.0",
     "alpinejs": "^3.14.3",
     "codemirror": "^6.0.2",
-    "peggy": "^5.1.0",
+    "peggy": "^5.1.1",
     "uplot": "^1.6.31",
     "valibot": "^1.4.2"
   },
