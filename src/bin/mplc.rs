@@ -14,7 +14,8 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    fs, io,
+    fs,
+    io::{self, IsTerminal},
 };
 
 use clap::Parser;
@@ -491,6 +492,8 @@ fn main() -> Result<()> {
                 fs::write(&path, &output_str)
                     .into_diagnostic()
                     .map_err(|e| e.context(format!("Failed to write to '{path}'")))?;
+            } else if !io::stdout().is_terminal() {
+                println!("{output_str}");
             } else {
                 let lang = match format {
                     Format::Json => "json",
